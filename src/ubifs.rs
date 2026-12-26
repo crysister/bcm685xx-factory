@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-2.0-or-later
 //! Pure-Rust UBIFS volume file extractor (supports NONE, LZO1X, and raw deflate/ZLIB).
 
 use std::collections::BTreeMap;

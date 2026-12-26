@@ -111,4 +111,4 @@ cargo build --release --offline --target aarch64-unknown-linux-musl
 
 ## License
 
-Licensed under the **GNU General Public License v2.0** (`GPL-2.0-only`). See [LICENSE](LICENSE).
+Licensed under the **GNU General Public License v2.0 or later** (`GPL-2.0-or-later`). See [LICENSE](LICENSE).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-2.0-or-later
 //! On-router live MTD / UBI volume discovery for `bcm685xx-factory backup`.
 //!
 //! Supports both:

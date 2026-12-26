@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-2.0-or-later
 //! Fixed-layout 64 KiB Factory binary format for Broadcom BCM685xx platforms.
 //!
 //! Byte-for-byte compatible with:

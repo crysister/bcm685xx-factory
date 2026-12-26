@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-2.0-or-later
 //! Pure-Rust UBI container parser (extracts raw LEB byte streams by volume name
 //! from a full `mtd` UBI partition dump such as Broadcom `image`).
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-2.0-or-later
 //! Broadcom BCA stock U-Boot environment (`uEnv`) extractor.
 //!
 //! Layout: `[0..4] magic = 0x75456e76 ("uEnv" LE)`, `[4..8] size = 16384`,

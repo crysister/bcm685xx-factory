@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-2.0-or-later
 //! CLI entrypoint for `bcm685xx-factory`.
 
 use std::collections::BTreeMap;

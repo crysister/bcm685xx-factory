@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-2.0-or-later
 //! Integration tests against synthetic fixtures and (when configured locally via
 //! `BCM685XX_TEST_BACKUP_DIR`) real BCM685xx stock partition backups.
 

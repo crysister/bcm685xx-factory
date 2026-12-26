@@ -2,7 +2,7 @@
 name = "bcm685xx-factory"
 version = "0.1.0"
 edition = "2021"
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 description = "Pure-source Factory partition backup, extractor, generator, and validator for Broadcom BCM685xx"
 
 [lib]

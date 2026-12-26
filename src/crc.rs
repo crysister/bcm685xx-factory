@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-2.0-or-later
 //! IEEE 802.3 CRC-32 and raw (uninverted) UBI CRC-32 helpers.
 
 const fn build_table() -> [u32; 256] {
