@@ -372,9 +372,16 @@ pub fn build_factory_image(
     put_ascii(&mut img, OFF_TY_LOCATION, 16, env_get("tyLocation"));
 
     // BOB strings & optical transceiver calibration LUTs
+    let ux_cal = find_file(
+        bob_files,
+        &["table.ux3361", "UX3361.ini", "UX3361", "ux3361.ini", "table.ux"],
+        None,
+    );
     if let Some(v) = find_file(bob_files, &["chiptype"], None) {
         let s = bytes_to_ascii_lossy(v);
         put_ascii(&mut img, OFF_BOB_CHIPTYPE, 16, Some(&s));
+    } else if ux_cal.is_some() {
+        put_ascii(&mut img, OFF_BOB_CHIPTYPE, 16, Some("UX3361"));
     }
     if let Some(v) = find_file(bob_files, &["bosatype"], None) {
         let s = bytes_to_ascii_lossy(v);
@@ -385,20 +392,54 @@ pub fn build_factory_image(
         put_ascii(&mut img, OFF_BOB_FCSN, 32, Some(&s));
     }
 
-    let bosa_cal_len = put_blob(
-        &mut img,
-        OFF_BOSA_CAL,
-        SIZE_BOSA_CAL,
-        find_file(bob_files, &["GN2XL95_datas"], None),
-        "bob/GN2XL95_datas",
-    )?;
-    let bosa_cal_bak_len = put_blob(
-        &mut img,
-        OFF_BOSA_CAL_BAK,
-        SIZE_BOSA_CAL_BAK,
-        find_file(bob_files, &["GN2XL95_datas_backup"], None),
-        "bob/GN2XL95_datas_backup",
-    )?;
+    /*
+     * Optical calibration blob.  Two families are accepted:
+     *   - GN28L97B ASCII "GN2XL95_datas" / "GN2XL95_datas_backup"
+     *   - UX3361 (FiberHome HG5382A3): "table.ux3361" (2048 B binary,
+     *     payload at 0x80) or "UX3361.ini" (ASCII), stored as-is; the
+     *     driver detects the chip from nvmem `bob_chiptype`/I2C and parses
+     *     the corresponding format.
+     */
+    let gn_cal = find_file(bob_files, &["GN2XL95_datas"], None);
+    let bosa_cal_len = if let Some(v) = ux_cal {
+        put_blob(&mut img, OFF_BOSA_CAL, SIZE_BOSA_CAL, Some(v), "bob/UX3361")?
+    } else {
+        put_blob(
+            &mut img,
+            OFF_BOSA_CAL,
+            SIZE_BOSA_CAL,
+            gn_cal,
+            "bob/GN2XL95_datas",
+        )?
+    };
+    let ux_cal_bak = find_file(
+        bob_files,
+        &[
+            "table.ux3361.bak",
+            "UX3361.ini.bak",
+            "UX3361_bak.ini",
+            "ux3361_bak.ini",
+        ],
+        None,
+    );
+    let gn_cal_bak = find_file(bob_files, &["GN2XL95_datas_backup"], None);
+    let bosa_cal_bak_len = if let Some(v) = ux_cal_bak {
+        put_blob(
+            &mut img,
+            OFF_BOSA_CAL_BAK,
+            SIZE_BOSA_CAL_BAK,
+            Some(v),
+            "bob/UX3361.bak",
+        )?
+    } else {
+        put_blob(
+            &mut img,
+            OFF_BOSA_CAL_BAK,
+            SIZE_BOSA_CAL_BAK,
+            gn_cal_bak,
+            "bob/GN2XL95_datas_backup",
+        )?
+    };
     if bosa_cal_len > 0 {
         flags |= FLAG_BOSA_CAL;
     }
@@ -586,10 +627,15 @@ pub fn extract_factory_blobs(img: &[u8], out_dir: &Path) -> Result<FactorySummar
 
     if summary.bosa_cal_len > 0 {
         let len = summary.bosa_cal_len as usize;
-        write(
-            &bob_dir.join("GN2XL95_datas"),
-            &img[OFF_BOSA_CAL..OFF_BOSA_CAL + len],
-        )?;
+        let blob = &img[OFF_BOSA_CAL..OFF_BOSA_CAL + len];
+        let name = if blob.len() >= 14 && &blob[..14] == b"fiberhomebdbob" {
+            "table.ux3361"
+        } else if summary.bob_chiptype.to_ascii_uppercase().contains("UX33") {
+            "UX3361"
+        } else {
+            "GN2XL95_datas"
+        };
+        write(&bob_dir.join(name), blob)?;
     }
     if summary.bosa_cal_bak_len > 0 {
         let len = summary.bosa_cal_bak_len as usize;
