@@ -3,6 +3,7 @@
 //! for Broadcom BCM685xx platforms.
 
 pub mod crc;
+pub mod jffs2;
 pub mod layout;
 #[cfg(target_os = "linux")]
 pub mod live;

@@ -353,7 +353,16 @@ pub fn build_factory_image(
 
     // Hardware identity strings from loader uEnv
     let env_get = |k: &str| env.get(k).map(String::as_str);
-    put_ascii(&mut img, OFF_GPON_SN, 16, env_get("gponsn"));
+    /* GPON SN is 16 B with no NUL guarantee in the fixed layout: allow the
+     * full 16 ASCII bytes when the value is exactly 16 characters long. */
+    if let Some(sn) = env_get("gponsn") {
+        let sn = sn.trim();
+        let n = sn.len().min(16);
+        if n > 0 && sn.is_ascii() {
+            img[OFF_GPON_SN..OFF_GPON_SN + 16].fill(0);
+            img[OFF_GPON_SN..OFF_GPON_SN + n].copy_from_slice(&sn.as_bytes()[..n]);
+        }
+    }
     put_ascii(&mut img, OFF_DEVICE_SN, 32, env_get("tyNASN"));
     put_ascii(&mut img, OFF_DEVICE_SN_EXT, 32, env_get("tyNASNE"));
     put_ascii(&mut img, OFF_BOARD_ID, 32, env_get("boardid"));
@@ -386,6 +395,8 @@ pub fn build_factory_image(
     if let Some(v) = find_file(bob_files, &["bosatype"], None) {
         let s = bytes_to_ascii_lossy(v);
         put_ascii(&mut img, OFF_BOB_BOSATYPE, 16, Some(&s));
+    } else if ux_cal.is_some() {
+        put_ascii(&mut img, OFF_BOB_BOSATYPE, 16, Some("UX3361"));
     }
     if let Some(v) = find_file(bob_files, &["fcsn"], None) {
         let s = bytes_to_ascii_lossy(v);
@@ -457,7 +468,7 @@ pub fn build_factory_image(
         &mut img,
         OFF_SCRATCHPAD,
         SIZE_SCRATCHPAD,
-        find_file(data_files, &["scratchpad"], None),
+        find_file(data_files, &["scratchpad", "data/scratchpad"], None),
         "data/scratchpad",
     )?;
     let lic_a_len = put_blob(

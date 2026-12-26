@@ -71,6 +71,39 @@ bcm685xx-factory build \
     -o factory.bin
 ```
 
+### B2. FiberHome HG5382A3: one-shot build from the OEM `factory` MTD
+
+FiberHome stores its factory data in a small **JFFS2** filesystem living in
+the last erase block of the 2 MiB `factory` MTD partition (`mtd4`).  That
+JFFS2 contains `table` (the UX3361 BOSA calibration), `factory_conf` (MAC,
+GPON SN, serial, OUI, mac count) and the pre-set UCI configs.  The tool
+parses it directly — no router access needed:
+
+```sh
+# Everything from the raw backup, single command
+bcm685xx-factory build \
+    --loader   mtd1_loader.bin \
+    --oem-factory mtd4_factory.bin \
+    --data     mtd14_data.bin \
+    -o factory.bin
+
+# Also possible: feed the OEM mtd4 dump through --factory-conf alone
+bcm685xx-factory build --loader mtd1_loader.bin \
+    --oem-factory mtd4_factory.bin --bob ./bob-dir -o factory.bin
+```
+
+`--oem-factory` fills `bob/` (renaming `table` → `table.ux3361` when it starts
+with the FiberHome `fiberhomebdbob` banner, and defaulting
+`bob_chiptype`/`bob_bosatype` to `UX3361`) and maps the `factory_conf` UCI keys
+to the identity slots (`brmac`→MAC, `GponSN`→GPON SN, `SerialNumber`→NASN,
+`macnum`→MAC count, `ManufacturerOUI`→OUI).
+
+To just look at the OEM JFFS2 contents:
+
+```sh
+bcm685xx-factory unpack-jffs2 mtd4_factory.bin -o ./oem-factory-files/
+```
+
 ### C. Offline Build from Full NAND `image` MTD Dump (Pure-Rust UBI + UBIFS)
 
 ```sh
@@ -94,6 +127,9 @@ bcm685xx-factory extract factory.bin -o ./extracted/
 
 # Unpack any raw UBIFS volume dump directly on PC without mounting UBIFS
 bcm685xx-factory unpack-ubifs bob.bin -o ./bob-files/
+
+# Unpack an OEM FiberHome JFFS2 `factory` MTD dump (mtd4)
+bcm685xx-factory unpack-jffs2 mtd4_factory.bin -o ./oem-factory-files/
 ```
 
 ---
