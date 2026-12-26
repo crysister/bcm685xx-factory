@@ -1,0 +1,24 @@
+[package]
+name = "bcm685xx-factory"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-only"
+description = "Pure-source Factory partition backup, extractor, generator, and validator for Broadcom BCM685xx"
+
+[lib]
+name = "bcm685xx_factory"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bcm685xx-factory"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1"
+lzokay-native = { version = "0.1", default-features = false, features = ["decompress"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

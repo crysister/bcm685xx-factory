@@ -1,0 +1,114 @@
+# bcm685xx-factory
+
+Pure-source Rust factory partition backup, extractor, generator, and validator for **Broadcom BCM685xx** (`BCM68560` / `BCM6858` / `BCM6855`) optical gateways running OpenWrt / ImmortalWrt.
+
+Zero external runtime dependencies: includes built-in pure-Rust parsers for Broadcom BCA `uEnv`, full NAND **UBI** containers (`image.bin`), and **UBIFS** volumes (`NONE` / `LZO1X` / `ZLIB`). Works both **offline on PC (Linux / Windows / macOS)** and **directly on the router** as a static `aarch64-unknown-linux-musl` binary.
+
+> **Privacy by design**: Only board-level hardware identity (MAC, GPON SN, Board ID, PON/BOB type) and optical/hardware calibration blobs (`GN2XL95_datas`, `scratchpad`, Broadcom `licenseA`/`licenseB`) are packed. User credentials (Web passwords, Wi-Fi PSK/SSID, PPPoE/LOID in `psi`, TLS private keys) are intentionally excluded.
+
+---
+
+## 1. 64 KiB Fixed-Layout Binary Format (`factory.bin`)
+
+Designed for a 64 KiB static UBI volume (`factory`, 1 PEB) and standard Linux `nvmem-layout` (`compatible = "fixed-layout"` — see [`dts/bcm685xx-factory-nvmem.dtsi`](dts/bcm685xx-factory-nvmem.dtsi)). Unused bytes are filled with `0xFF`.
+
+| Offset | Size | Field | Source |
+| :--- | :--- | :--- | :--- |
+| `0x0000` | 256 B | Header (`magic`, `version=1`, `size=65536`, `payload_crc32`, `header_crc32`, `flags`, blob lengths, Unix timestamp, generator tag) | Auto-generated |
+| `0x1000` | 6 B | `BASE_MAC` (raw 6 B `mac-base`) | `loader` uEnv `ethaddr` |
+| `0x1008` | 4 B | `MAC_COUNT` (LE `u32`, default 10) | `loader` uEnv `nummacaddrs` |
+| `0x1010` | 6 B | `EPON_MAC` (raw 6 B `mac-base`) | `loader` uEnv `ethaddr` |
+| `0x1020` | 16 B | `GPON_SN` (ASCII) | `loader` uEnv `gponsn` |
+| `0x1030` | 32 B | `DEVICE_SN` (ASCII) | `loader` uEnv `tyNASN` |
+| `0x1050` | 32 B | `DEVICE_SN_EXT` (ASCII) | `loader` uEnv `tyNASNE` |
+| `0x1070` | 32 B | `BOARD_ID` (ASCII) | `loader` uEnv `boardid` |
+| `0x1090` | 16 B | `DEVICE_MODEL` (ASCII) | `loader` uEnv `tyDeviceType` |
+| `0x10A0` | 16 B | `TY_BOARD` (ASCII) | `loader` uEnv `tyBoard` |
+| `0x10B0` | 16 B | `OUI` (ASCII) | `loader` uEnv `tymanufacturerOUI` |
+| `0x10C0` | 16 B | `SERIAL_HEAD` (ASCII) | `loader` uEnv `tySerialNumHead` |
+| `0x10D0` | 16 B | `PON_TYPE` (ASCII) | `loader` uEnv `tyPONType` |
+| `0x10E0` | 16 B | `BOB_TYPE` (ASCII) | `loader` uEnv `tyBobType` |
+| `0x10F0` | 32 B | `VOICE_BOARD` (ASCII) | `loader` uEnv `voiceboardid` |
+| `0x1110` | 16 B | `MCB` (ASCII) | `loader` uEnv `MCB` |
+| `0x1120` | 16 B | `MFG_DATE` (ASCII) | `data/manufacture_data` |
+| `0x1130` | 16 B | `BOB_CHIPTYPE` (ASCII) | `bob/chiptype` |
+| `0x1140` | 16 B | `BOB_BOSATYPE` (ASCII) | `bob/bosatype` |
+| `0x1150` | 32 B | `BOB_FCSN` (ASCII) | `bob/fcsn` |
+| `0x1170` | 16 B | `TY_LOCATION` (ASCII) | `loader` uEnv `tyLocation` |
+| `0x2000` | 8 KiB | `BOSA_CAL` (optical calibration LUT) | `bob/GN2XL95_datas` |
+| `0x4000` | 8 KiB | `BOSA_CAL_BAK` (backup LUT) | `bob/GN2XL95_datas_backup` |
+| `0x6000` | 8 KiB | `SCRATCHPAD` | `data/scratchpad` |
+| `0x8000` | 4 KiB | `LICENSE_A` | `data/licenses/licenseA*` |
+| `0x9000` | 4 KiB | `LICENSE_B` | `data/licenses/licenseB*` |
+
+---
+
+## 2. Usage
+
+### A. On-Router Live One-Shot Backup (`aarch64` static binary)
+
+Works automatically on **both** stock Broadcom firmware (extracting from `/dev/mtd*` `loader` + `/dev/ubi0_*` `bob` & `data`) and already-migrated OpenWrt / ImmortalWrt systems (reading & CRC-verifying the live `/dev/ubi0_*` `factory` static volume):
+
+```sh
+# 1. Back up 64 KiB factory.bin directly on the router
+./bcm685xx-factory backup -o /tmp/factory.bin
+
+# 2. Also archive raw loader/bob/data dumps AND unpack bob/ & data/ artifacts
+./bcm685xx-factory backup -o /tmp/factory.bin \
+    --raw-dir /tmp/stock-raw \
+    --extract-dir /tmp/factory-unpacked
+```
+
+### B. Offline Build from Separate Stock Partition Backups (PC)
+
+Accepts raw UBIFS `.bin` dumps (from U-Boot Web UI / `dd if=/dev/ubi0_N`) **or** unpacked directories:
+
+```sh
+bcm685xx-factory build \
+    --loader loader.bin \
+    --bob bob.bin \
+    --data data.bin \
+    -o factory.bin
+```
+
+### C. Offline Build from Full NAND `image` MTD Dump (Pure-Rust UBI + UBIFS)
+
+```sh
+bcm685xx-factory build \
+    --loader loader.bin \
+    --ubi-image mtd-image.bin \
+    -o factory.bin
+```
+
+### D. Dry-Run Dump, Verify, Extract, and Unpack Raw UBIFS
+
+```sh
+# Dry-run inspect inputs without writing an image
+bcm685xx-factory dump --loader loader.bin --bob bob.bin --data data.bin
+
+# Verify Magic + Header CRC32 + Payload CRC32 of an existing 64 KiB factory.bin
+bcm685xx-factory inspect factory.bin
+
+# Unpack bob/ (GN2XL95_datas, chiptype, fcsn...) & data/ (scratchpad, licenses)
+bcm685xx-factory extract factory.bin -o ./extracted/
+
+# Unpack any raw UBIFS volume dump directly on PC without mounting UBIFS
+bcm685xx-factory unpack-ubifs bob.bin -o ./bob-files/
+```
+
+---
+
+## 3. Building
+
+```sh
+# Host build & tests
+cargo test --offline
+cargo build --release --offline
+
+# Static ARM64 router binary (runs on both stock Broadcom firmware and ImmortalWrt)
+cargo build --release --offline --target aarch64-unknown-linux-musl
+```
+
+## License
+
+Licensed under the **GNU General Public License v2.0** (`GPL-2.0-only`). See [LICENSE](LICENSE).
