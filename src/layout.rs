@@ -56,6 +56,8 @@ pub const OFF_BOB_CHIPTYPE: usize = 0x1130; // 16 B ASCII (bob/chiptype)
 pub const OFF_BOB_BOSATYPE: usize = 0x1140; // 16 B ASCII (bob/bosatype)
 pub const OFF_BOB_FCSN: usize = 0x1150; // 32 B ASCII (bob/fcsn)
 pub const OFF_TY_LOCATION: usize = 0x1170; // 16 B ASCII (tyLocation)
+pub const OFF_PLL_PPM_ADJ: usize = 0x1180; // 32 B ASCII (Sony G3000T protect/pll_ppm_adj)
+pub const SIZE_PLL_PPM_ADJ: usize = 32;
 
 pub const OFF_BOSA_CAL: usize = 0x2000;
 pub const SIZE_BOSA_CAL: usize = 0x2000; // 8 KiB
@@ -76,6 +78,7 @@ pub const FLAG_BOSA_CAL_BAK: u32 = 1 << 4;
 pub const FLAG_SCRATCHPAD: u32 = 1 << 5;
 pub const FLAG_LICENSE_A: u32 = 1 << 6;
 pub const FLAG_LICENSE_B: u32 = 1 << 7;
+pub const FLAG_PLL_PPM_ADJ: u32 = 1 << 8;
 
 const GENERATOR_TAG: &[u8] = b"bcm685xx-factory v0.1.0 (BCM685xx)";
 
@@ -110,6 +113,7 @@ pub struct FactorySummary {
     pub bob_bosatype: String,
     pub bob_fcsn: String,
     pub ty_location: String,
+    pub pll_ppm_adj: String,
     pub bosa_cal_len: u32,
     pub bosa_cal_bak_len: u32,
     pub scratchpad_len: u32,
@@ -176,8 +180,11 @@ impl FactorySummary {
             "BOB Chip / Type / SN : {} / {} / {}\n",
             self.bob_chiptype, self.bob_bosatype, self.bob_fcsn
         ));
+        if !self.pll_ppm_adj.is_empty() {
+            s.push_str(&format!("PLL PPM Adj          : {}\n", self.pll_ppm_adj));
+        }
         s.push_str(&format!(
-            "Blobs                : GN2XL95_datas={}B, backup={}B, scratchpad={}B, licA={}B, licB={}B\n",
+            "Blobs                : bosa_cal={}B, backup={}B, scratchpad={}B, licA={}B, licB={}B\n",
             self.bosa_cal_len,
             self.bosa_cal_bak_len,
             self.scratchpad_len,
@@ -189,7 +196,16 @@ impl FactorySummary {
 }
 
 pub fn parse_mac(mac_str: &str) -> Result<[u8; 6], String> {
-    let cleaned = mac_str.trim().replace('-', ":");
+    let trimmed = mac_str.trim();
+    if trimmed.len() == 12 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let mut out = [0u8; 6];
+        for i in 0..6 {
+            out[i] = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16)
+                .map_err(|_| format!("Invalid bare hex MAC address: {mac_str:?}"))?;
+        }
+        return Ok(out);
+    }
+    let cleaned = trimmed.replace('-', ":");
     let parts: Vec<&str> = cleaned.split(':').collect();
     if parts.len() != 6 {
         return Err(format!("Invalid MAC address: {mac_str:?}"));
@@ -227,7 +243,7 @@ fn get_u64(buf: &[u8], off: usize) -> u64 {
     u64::from_le_bytes(buf[off..off + 8].try_into().unwrap())
 }
 
-fn put_ascii(buf: &mut [u8], off: usize, size: usize, value: Option<&str>) {
+fn put_ascii_max(buf: &mut [u8], off: usize, size: usize, value: Option<&str>, max_chars: usize) {
     let Some(raw) = value else {
         return;
     };
@@ -238,10 +254,14 @@ fn put_ascii(buf: &mut [u8], off: usize, size: usize, value: Option<&str>) {
     let enc: Vec<u8> = trimmed
         .bytes()
         .filter(|b| b.is_ascii())
-        .take(size - 1)
+        .take(max_chars.min(size))
         .collect();
     buf[off..off + size].fill(0);
     buf[off..off + enc.len()].copy_from_slice(&enc);
+}
+
+fn put_ascii(buf: &mut [u8], off: usize, size: usize, value: Option<&str>) {
+    put_ascii_max(buf, off, size, value, size.saturating_sub(1));
 }
 
 fn get_ascii(buf: &[u8], off: usize, size: usize) -> String {
@@ -351,9 +371,11 @@ pub fn build_factory_image(
         .unwrap_or(10);
     put_u32(&mut img, OFF_MAC_COUNT, mac_cnt);
 
-    // Hardware identity strings from loader uEnv
+    // Hardware identity strings from loader uEnv / G3000T protect
     let env_get = |k: &str| env.get(k).map(String::as_str);
-    put_ascii(&mut img, OFF_GPON_SN, 16, env_get("gponsn"));
+    // GPON SN can be up to full 16 ASCII hex chars (e.g., Sony NSD-G3000T `gpon_sn`);
+    // shorter 12-char TEWA-1108V GPON SNs remain NUL-padded identically.
+    put_ascii_max(&mut img, OFF_GPON_SN, 16, env_get("gponsn"), 16);
     put_ascii(&mut img, OFF_DEVICE_SN, 32, env_get("tyNASN"));
     put_ascii(&mut img, OFF_DEVICE_SN_EXT, 32, env_get("tyNASNE"));
     put_ascii(&mut img, OFF_BOARD_ID, 32, env_get("boardid"));
@@ -370,35 +392,77 @@ pub fn build_factory_image(
     put_ascii(&mut img, OFF_VOICE_BOARD, 32, env_get("voiceboardid"));
     put_ascii(&mut img, OFF_MCB, 16, env_get("MCB"));
     put_ascii(&mut img, OFF_TY_LOCATION, 16, env_get("tyLocation"));
+    if let Some(ppm) = env_get("pll_ppm_adj").filter(|s| !s.trim().is_empty()) {
+        put_ascii(&mut img, OFF_PLL_PPM_ADJ, SIZE_PLL_PPM_ADJ, Some(ppm));
+        flags |= FLAG_PLL_PPM_ADJ;
+    }
 
     // BOB strings & optical transceiver calibration LUTs
+    let ux_cal = find_file(
+        bob_files,
+        &["table.ux3361", "UX3361.ini", "UX3361", "ux3361.ini", "table.ux"],
+        None,
+    )
+    .or_else(|| {
+        find_file(bob_files, &["table"], None).filter(|b| b.starts_with(b"fiberhomebdbob"))
+    });
     if let Some(v) = find_file(bob_files, &["chiptype"], None) {
         let s = bytes_to_ascii_lossy(v);
         put_ascii(&mut img, OFF_BOB_CHIPTYPE, 16, Some(&s));
+    } else if ux_cal.is_some() {
+        put_ascii(&mut img, OFF_BOB_CHIPTYPE, 16, Some("UX3361"));
     }
     if let Some(v) = find_file(bob_files, &["bosatype"], None) {
         let s = bytes_to_ascii_lossy(v);
         put_ascii(&mut img, OFF_BOB_BOSATYPE, 16, Some(&s));
+    } else if ux_cal.is_some() {
+        put_ascii(&mut img, OFF_BOB_BOSATYPE, 16, Some("UX3361"));
     }
     if let Some(v) = find_file(bob_files, &["fcsn"], None) {
         let s = bytes_to_ascii_lossy(v);
         put_ascii(&mut img, OFF_BOB_FCSN, 32, Some(&s));
     }
 
-    let bosa_cal_len = put_blob(
-        &mut img,
-        OFF_BOSA_CAL,
-        SIZE_BOSA_CAL,
-        find_file(bob_files, &["GN2XL95_datas"], None),
-        "bob/GN2XL95_datas",
-    )?;
-    let bosa_cal_bak_len = put_blob(
-        &mut img,
-        OFF_BOSA_CAL_BAK,
-        SIZE_BOSA_CAL_BAK,
-        find_file(bob_files, &["GN2XL95_datas_backup"], None),
-        "bob/GN2XL95_datas_backup",
-    )?;
+    let gn_cal = find_file(bob_files, &["GN2XL95_datas"], None);
+    let bosa_cal_len = if let Some(v) = ux_cal {
+        put_blob(&mut img, OFF_BOSA_CAL, SIZE_BOSA_CAL, Some(v), "bob/UX3361")?
+    } else {
+        put_blob(
+            &mut img,
+            OFF_BOSA_CAL,
+            SIZE_BOSA_CAL,
+            gn_cal,
+            "bob/GN2XL95_datas",
+        )?
+    };
+    let ux_cal_bak = find_file(
+        bob_files,
+        &[
+            "table.ux3361.bak",
+            "UX3361.ini.bak",
+            "UX3361_bak.ini",
+            "ux3361_bak.ini",
+        ],
+        None,
+    );
+    let gn_cal_bak = find_file(bob_files, &["GN2XL95_datas_backup"], None);
+    let bosa_cal_bak_len = if let Some(v) = ux_cal_bak {
+        put_blob(
+            &mut img,
+            OFF_BOSA_CAL_BAK,
+            SIZE_BOSA_CAL_BAK,
+            Some(v),
+            "bob/UX3361.bak",
+        )?
+    } else {
+        put_blob(
+            &mut img,
+            OFF_BOSA_CAL_BAK,
+            SIZE_BOSA_CAL_BAK,
+            gn_cal_bak,
+            "bob/GN2XL95_datas_backup",
+        )?
+    };
     if bosa_cal_len > 0 {
         flags |= FLAG_BOSA_CAL;
     }
@@ -416,7 +480,7 @@ pub fn build_factory_image(
         &mut img,
         OFF_SCRATCHPAD,
         SIZE_SCRATCHPAD,
-        find_file(data_files, &["scratchpad"], None),
+        find_file(data_files, &["scratchpad", "data/scratchpad"], None),
         "data/scratchpad",
     )?;
     let lic_a_len = put_blob(
@@ -557,6 +621,7 @@ pub fn inspect_factory_image(img: &[u8]) -> Result<FactorySummary, String> {
         bob_bosatype: get_ascii(img, OFF_BOB_BOSATYPE, 16),
         bob_fcsn: get_ascii(img, OFF_BOB_FCSN, 32),
         ty_location: get_ascii(img, OFF_TY_LOCATION, 16),
+        pll_ppm_adj: get_ascii(img, OFF_PLL_PPM_ADJ, SIZE_PLL_PPM_ADJ),
         bosa_cal_len,
         bosa_cal_bak_len,
         scratchpad_len,
@@ -586,17 +651,27 @@ pub fn extract_factory_blobs(img: &[u8], out_dir: &Path) -> Result<FactorySummar
 
     if summary.bosa_cal_len > 0 {
         let len = summary.bosa_cal_len as usize;
-        write(
-            &bob_dir.join("GN2XL95_datas"),
-            &img[OFF_BOSA_CAL..OFF_BOSA_CAL + len],
-        )?;
+        let blob = &img[OFF_BOSA_CAL..OFF_BOSA_CAL + len];
+        let name = if blob.starts_with(b"fiberhomebdbob") {
+            "table.ux3361"
+        } else if summary.bob_chiptype.to_ascii_uppercase().contains("UX33") {
+            "UX3361"
+        } else {
+            "GN2XL95_datas"
+        };
+        write(&bob_dir.join(name), blob)?;
     }
     if summary.bosa_cal_bak_len > 0 {
         let len = summary.bosa_cal_bak_len as usize;
-        write(
-            &bob_dir.join("GN2XL95_datas_backup"),
-            &img[OFF_BOSA_CAL_BAK..OFF_BOSA_CAL_BAK + len],
-        )?;
+        let blob = &img[OFF_BOSA_CAL_BAK..OFF_BOSA_CAL_BAK + len];
+        let name = if blob.starts_with(b"fiberhomebdbob") {
+            "table.ux3361.bak"
+        } else if summary.bob_chiptype.to_ascii_uppercase().contains("UX33") {
+            "UX3361.bak"
+        } else {
+            "GN2XL95_datas_backup"
+        };
+        write(&bob_dir.join(name), blob)?;
     }
     if !summary.bob_chiptype.is_empty() {
         write(

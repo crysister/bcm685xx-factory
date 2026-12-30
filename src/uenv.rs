@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use crate::crc::crc32_ieee;
 
 pub const BCM_ENV_MAGIC: u32 = 0x7545_6E76;
-pub const BCM_ENV_OFFSETS: &[usize] = &[0x040000, 0x0AF000];
+pub const BCM_ENV_OFFSETS: &[usize] = &[0x040000, 0x0AF000, 0x0B5000];
 pub const BCM_ENV_SIZE: usize = 16384;
 
 fn le32(buf: &[u8], off: usize) -> Option<u32> {
