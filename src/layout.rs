@@ -321,6 +321,97 @@ fn find_file<'a>(
     None
 }
 
+const FH_BOB_MAGIC: &[u8; 16] = b"fiberhomebdbob\0\0";
+
+/// Decode the real BOSA chip name from a FiberHome `fiberhomebdbob` calibration blob (`blob[0x30]`).
+/// Returns `None` if `blob` is not a FiberHome binary BOSA calibration container.
+pub fn fh_bob_chip_name(blob: &[u8]) -> Option<&'static str> {
+    if blob.len() < 0x80 || !blob.starts_with(FH_BOB_MAGIC) {
+        return None;
+    }
+    let name = match blob[0x30] {
+        0x00 | 0x28 => "GN28L95",
+        0x2e => "UX3361",
+        0x86 => "GN28L96",
+        0x96 => "GN25L96",
+        0x98 => "GN28L98",
+        0x99 => "GN25L99",
+        0x25 => "GN25L95",
+        0x20 => "UX3320",
+        0x2c => "UX3320C",
+        _ => "FH_BOSA",
+    };
+    Some(name)
+}
+
+/// Canonical filename when unpacking a FiberHome `fiberhomebdbob` calibration blob.
+pub fn fh_bob_filename(blob: &[u8], backup: bool) -> String {
+    let base = match fh_bob_chip_name(blob) {
+        Some("GN28L95") => "table.28l95",
+        Some("UX3361") => "table.ux3361",
+        Some("GN28L96") => "table.28l96",
+        Some("GN25L96") => "table.25l96",
+        Some("GN28L98") => "table.28l98",
+        Some("GN25L99") => "table.25l99",
+        Some("GN25L95") => "table.25l95",
+        Some("UX3320") => "table.ux3320",
+        Some("UX3320C") => "table.ux3320c",
+        _ => "table.fh_bob",
+    };
+    if backup {
+        format!("{base}.bak")
+    } else {
+        base.to_string()
+    }
+}
+
+fn find_fh_bob_blob<'a>(
+    bob_files: &'a BTreeMap<String, Vec<u8>>,
+    backup: bool,
+) -> Option<&'a [u8]> {
+    let exact: &[&str] = if backup {
+        &[
+            "table.ux3361.bak",
+            "table.28l95.bak",
+            "table.25l96.bak",
+            "table.28l96.bak",
+            "table.28l98.bak",
+            "table.fh_bob.bak",
+            "table.bak",
+            "UX3361.ini.bak",
+            "UX3361_bak.ini",
+            "ux3361_bak.ini",
+        ]
+    } else {
+        &[
+            "table",
+            "table.ux3361",
+            "table.28l95",
+            "table.28L95",
+            "table.25l96",
+            "table.25L96",
+            "table.28l96",
+            "table.28L96",
+            "table.28l98",
+            "table.fh_bob",
+            "UX3361.ini",
+            "UX3361",
+            "ux3361.ini",
+            "table.ux",
+        ]
+    };
+    if let Some(b) = find_file(bob_files, exact, None) {
+        return Some(b);
+    }
+    for (k, v) in bob_files {
+        let is_bak = k.ends_with(".bak") || k.contains("_bak");
+        if is_bak == backup && v.starts_with(FH_BOB_MAGIC) {
+            return Some(v.as_slice());
+        }
+    }
+    None
+}
+
 fn bytes_to_ascii_lossy(data: &[u8]) -> String {
     data.iter()
         .copied()
@@ -398,25 +489,19 @@ pub fn build_factory_image(
     }
 
     // BOB strings & optical transceiver calibration LUTs
-    let ux_cal = find_file(
-        bob_files,
-        &["table.ux3361", "UX3361.ini", "UX3361", "ux3361.ini", "table.ux"],
-        None,
-    )
-    .or_else(|| {
-        find_file(bob_files, &["table"], None).filter(|b| b.starts_with(b"fiberhomebdbob"))
-    });
+    let fh_cal = find_fh_bob_blob(bob_files, false);
+    let inferred_fh_chip = fh_cal.map(|b| fh_bob_chip_name(b).unwrap_or("UX3361"));
     if let Some(v) = find_file(bob_files, &["chiptype"], None) {
         let s = bytes_to_ascii_lossy(v);
         put_ascii(&mut img, OFF_BOB_CHIPTYPE, 16, Some(&s));
-    } else if ux_cal.is_some() {
-        put_ascii(&mut img, OFF_BOB_CHIPTYPE, 16, Some("UX3361"));
+    } else if let Some(chip) = inferred_fh_chip {
+        put_ascii(&mut img, OFF_BOB_CHIPTYPE, 16, Some(chip));
     }
     if let Some(v) = find_file(bob_files, &["bosatype"], None) {
         let s = bytes_to_ascii_lossy(v);
         put_ascii(&mut img, OFF_BOB_BOSATYPE, 16, Some(&s));
-    } else if ux_cal.is_some() {
-        put_ascii(&mut img, OFF_BOB_BOSATYPE, 16, Some("UX3361"));
+    } else if let Some(chip) = inferred_fh_chip {
+        put_ascii(&mut img, OFF_BOB_BOSATYPE, 16, Some(chip));
     }
     if let Some(v) = find_file(bob_files, &["fcsn"], None) {
         let s = bytes_to_ascii_lossy(v);
@@ -424,8 +509,8 @@ pub fn build_factory_image(
     }
 
     let gn_cal = find_file(bob_files, &["GN2XL95_datas"], None);
-    let bosa_cal_len = if let Some(v) = ux_cal {
-        put_blob(&mut img, OFF_BOSA_CAL, SIZE_BOSA_CAL, Some(v), "bob/UX3361")?
+    let bosa_cal_len = if let Some(v) = fh_cal {
+        put_blob(&mut img, OFF_BOSA_CAL, SIZE_BOSA_CAL, Some(v), "bob/fiberhome_bosa")?
     } else {
         put_blob(
             &mut img,
@@ -435,24 +520,15 @@ pub fn build_factory_image(
             "bob/GN2XL95_datas",
         )?
     };
-    let ux_cal_bak = find_file(
-        bob_files,
-        &[
-            "table.ux3361.bak",
-            "UX3361.ini.bak",
-            "UX3361_bak.ini",
-            "ux3361_bak.ini",
-        ],
-        None,
-    );
+    let fh_cal_bak = find_fh_bob_blob(bob_files, true);
     let gn_cal_bak = find_file(bob_files, &["GN2XL95_datas_backup"], None);
-    let bosa_cal_bak_len = if let Some(v) = ux_cal_bak {
+    let bosa_cal_bak_len = if let Some(v) = fh_cal_bak {
         put_blob(
             &mut img,
             OFF_BOSA_CAL_BAK,
             SIZE_BOSA_CAL_BAK,
             Some(v),
-            "bob/UX3361.bak",
+            "bob/fiberhome_bosa.bak",
         )?
     } else {
         put_blob(
@@ -652,24 +728,24 @@ pub fn extract_factory_blobs(img: &[u8], out_dir: &Path) -> Result<FactorySummar
     if summary.bosa_cal_len > 0 {
         let len = summary.bosa_cal_len as usize;
         let blob = &img[OFF_BOSA_CAL..OFF_BOSA_CAL + len];
-        let name = if blob.starts_with(b"fiberhomebdbob") {
-            "table.ux3361"
+        let name = if fh_bob_chip_name(blob).is_some() {
+            fh_bob_filename(blob, false)
         } else if summary.bob_chiptype.to_ascii_uppercase().contains("UX33") {
-            "UX3361"
+            "UX3361".to_string()
         } else {
-            "GN2XL95_datas"
+            "GN2XL95_datas".to_string()
         };
         write(&bob_dir.join(name), blob)?;
     }
     if summary.bosa_cal_bak_len > 0 {
         let len = summary.bosa_cal_bak_len as usize;
         let blob = &img[OFF_BOSA_CAL_BAK..OFF_BOSA_CAL_BAK + len];
-        let name = if blob.starts_with(b"fiberhomebdbob") {
-            "table.ux3361.bak"
+        let name = if fh_bob_chip_name(blob).is_some() {
+            fh_bob_filename(blob, true)
         } else if summary.bob_chiptype.to_ascii_uppercase().contains("UX33") {
-            "UX3361.bak"
+            "UX3361.bak".to_string()
         } else {
-            "GN2XL95_datas_backup"
+            "GN2XL95_datas_backup".to_string()
         };
         write(&bob_dir.join(name), blob)?;
     }
@@ -722,4 +798,45 @@ pub fn extract_factory_blobs(img: &[u8], out_dir: &Path) -> Result<FactorySummar
     }
 
     Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_fh_blob(chip_id: u8) -> Vec<u8> {
+        let mut b = vec![0u8; 2048];
+        b[..16].copy_from_slice(FH_BOB_MAGIC);
+        b[0x30] = chip_id;
+        b
+    }
+
+    #[test]
+    fn decodes_fiberhome_bosa_chip_ids() {
+        assert_eq!(fh_bob_chip_name(&make_fh_blob(0x00)), Some("GN28L95"));
+        assert_eq!(fh_bob_chip_name(&make_fh_blob(0x28)), Some("GN28L95"));
+        assert_eq!(fh_bob_chip_name(&make_fh_blob(0x2e)), Some("UX3361"));
+        assert_eq!(fh_bob_chip_name(&make_fh_blob(0x86)), Some("GN28L96"));
+        assert_eq!(fh_bob_chip_name(&make_fh_blob(0x96)), Some("GN25L96"));
+        assert_eq!(fh_bob_chip_name(&make_fh_blob(0x98)), Some("GN28L98"));
+        assert_eq!(fh_bob_chip_name(b"<crc=0x12345678>"), None);
+
+        let mut env = BTreeMap::new();
+        env.insert("ethaddr".into(), "aa:bb:cc:dd:ee:ff".into());
+        let mut bob_gn28 = BTreeMap::new();
+        bob_gn28.insert("table".into(), make_fh_blob(0x00));
+        let img1 = build_factory_image(&env, &bob_gn28, &BTreeMap::new(), None, Some(1)).unwrap();
+        let sum1 = inspect_factory_image(&img1).unwrap();
+        assert!(sum1.valid);
+        assert_eq!(sum1.bob_chiptype, "GN28L95");
+        assert_eq!(sum1.bosa_cal_len, 2048);
+
+        let mut bob_ux = BTreeMap::new();
+        bob_ux.insert("table".into(), make_fh_blob(0x2e));
+        let img2 = build_factory_image(&env, &bob_ux, &BTreeMap::new(), None, Some(1)).unwrap();
+        let sum2 = inspect_factory_image(&img2).unwrap();
+        assert!(sum2.valid);
+        assert_eq!(sum2.bob_chiptype, "UX3361");
+        assert_eq!(sum2.bosa_cal_len, 2048);
+    }
 }

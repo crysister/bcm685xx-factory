@@ -16,6 +16,7 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use crate::layout::{fh_bob_chip_name, fh_bob_filename};
 use flate2::read::ZlibDecoder;
 
 pub const JFFS2_MAGIC: u16 = 0x1985;
@@ -387,13 +388,14 @@ pub fn import_oem_factory_jffs2(
     for (path, bytes) in &files {
         let base = path.rsplit('/').next().unwrap_or(path.as_str());
         match base {
-            "table" | "table.ux3361" | "UX3361.ini" | "GN2XL95_datas" => {
-                let target = if bytes.starts_with(b"fiberhomebdbob") {
-                    "table.ux3361"
+            "table" | "table.ux3361" | "table.28l95" | "table.28L95" | "table.25l96"
+            | "table.25L96" | "table.28l96" | "table.28L96" | "UX3361.ini" | "GN2XL95_datas" => {
+                let target = if fh_bob_chip_name(bytes).is_some() {
+                    fh_bob_filename(bytes, false)
                 } else {
-                    base
+                    base.to_string()
                 };
-                bob_files.insert(target.to_string(), bytes.clone());
+                bob_files.insert(target, bytes.clone());
             }
             "factory_conf" => {
                 apply_factory_conf_to_env(bytes, env);
